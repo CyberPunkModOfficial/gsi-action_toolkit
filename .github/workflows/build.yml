@@ -80,7 +80,7 @@ on:
           - 7z
         default: none
 permissions:
- contents: write
+  contents: write
 
 jobs:
   build:
@@ -149,7 +149,7 @@ jobs:
           # Find GSI image file in the workspace directory (excluding checksums)
           ARTIFACT_PATH=$(find workspace -maxdepth 1 -type f ! -name "*.sha256" | head -n 1)
           CHECKSUM_PATH="${ARTIFACT_PATH}.sha256"
-          
+
           echo "artifact_path=$ARTIFACT_PATH" >> $GITHUB_OUTPUT
           echo "checksum_path=$CHECKSUM_PATH" >> $GITHUB_OUTPUT
           echo "artifact_name=$(basename "$ARTIFACT_PATH")" >> $GITHUB_OUTPUT
@@ -163,6 +163,29 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+      - name: Upload checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.artifact_finder.outputs.checksum_name }}
+          path: ${{ steps.artifact_finder.outputs.checksum_path }}
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Prepare release files
+        run: |
+          FILE="${{ steps.artifact_finder.outputs.artifact_path }}"
+          NAME="${{ steps.artifact_finder.outputs.artifact_name }}"
+          mkdir -p release_files
+          cp "${{ steps.artifact_finder.outputs.checksum_path }}" release_files/
+
+          # GitHub Release assets must be smaller than 2 GiB
+          if [ "$(stat -c%s "$FILE")" -ge 2147483648 ]; then
+            sudo split -b 1900M -d "$FILE" "release_files/$NAME.part"
+          else
+            sudo mv "$FILE" release_files/
+          fi
+          ls -lh release_files
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -173,16 +196,10 @@ jobs:
             - Input URL: ${{ inputs.gsi_url }}
             - Filesystem: ${{ inputs.output_fs }}
             - Compression: ${{ inputs.compress_output }}
-          files: |
-            ${{ steps.artifact_finder.outputs.artifact_path }}
-            ${{ steps.artifact_finder.outputs.checksum_path }}
+
+            If the image is split into .part files, download all of them and join with:
+            `cat ${{ steps.artifact_finder.outputs.artifact_name }}.part* > ${{ steps.artifact_finder.outputs.artifact_name }}`
+          files: release_files/*
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload checksum
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.artifact_finder.outputs.checksum_name }}
-          path: ${{ steps.artifact_finder.outputs.checksum_path }}
-          compression-level: 0
-          if-no-files-found: error
